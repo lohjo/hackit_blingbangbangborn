@@ -274,4 +274,4 @@ async def generate_with_openai_dalle3(openai_client: openai.OpenAI, prompt: str)
             
     except Exception as e:
         logger.error(f"DALL-E 3 generation error: {e}")
-        raise HTTPException(status_code=500, detail=f"DALL-E 3 generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"DALL-E 3 generation failed: {str(e)}")    
