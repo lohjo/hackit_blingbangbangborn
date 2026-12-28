@@ -443,12 +443,17 @@ async def generate_poster(payload: GeneratePosterRequest):
     )
 
 
+# A poster id carries a timestamp and a uuid fragment, so a given id names
+# one file forever and the bytes can be cached as far away as possible.
+IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
 @app.get("/poster/{image_id}/preview")
 async def poster_preview(image_id: str):
     paths = _image_paths(image_id)
     if not paths["png"].exists():
         raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(paths["png"], media_type="image/png")
+    return FileResponse(paths["png"], media_type="image/png", headers=IMMUTABLE)
 
 
 @app.get("/poster/{image_id}")
@@ -456,7 +461,12 @@ async def poster_xbm(image_id: str):
     paths = _image_paths(image_id)
     if not paths["xbm"].exists():
         raise HTTPException(status_code=404, detail="Image not found")
-    return FileResponse(paths["xbm"], media_type="image/x-xbitmap", filename=f"{image_id}.xbm")
+    return FileResponse(
+        paths["xbm"],
+        media_type="image/x-xbitmap",
+        filename=f"{image_id}.xbm",
+        headers=IMMUTABLE,
+    )
 
 
 @app.post("/send_to_esp32")

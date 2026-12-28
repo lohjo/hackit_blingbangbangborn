@@ -110,3 +110,14 @@ def test_test_esp32_lists_the_posters_on_disk(client, generated):
     assert body["available_posters"] == 1
     assert body["poster_ids"] == ["demo_7-12_flux_1"]
     assert body["pending_image"] is None
+
+
+def test_generated_posters_are_cacheable_forever(client, generated):
+    (generated / "demo.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (generated / "demo.xbm").write_text("#define demo_width 128\n")
+
+    for route in ("/poster/demo/preview", "/poster/demo"):
+        header = client.get(route).headers["cache-control"]
+        assert "immutable" in header and "max-age=31536000" in header, (
+            f"{route} returned {header!r}; poster ids are unique so the bytes never change"
+        )
