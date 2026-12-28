@@ -87,10 +87,13 @@ and for what the included sketch does and does not do.
 ## Running the checks
 
 ```bash
+pip install -r requirements-dev.txt
 ./scripts/check.sh
 ```
 
-Compiles every module and runs the test suite. No API keys, no network.
+`requirements-dev.txt` includes `requirements.txt` and adds pytest and
+httpx, which the suite needs. Compiles every module and runs the test
+suite. No API keys, no network.
 The same command runs in CI on every pull request.
 
 ## Deployment
