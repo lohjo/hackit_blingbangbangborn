@@ -2,8 +2,11 @@
 
 Nothing here calls a model provider, so the suite needs no API keys.
 """
+import io
+
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
 import main
 
@@ -100,6 +103,35 @@ def test_generate_poster_rejects_an_unsupported_model(client):
 
 def test_generate_poster_rejects_an_empty_topic(client):
     assert client.post("/generate-poster", json={"topic": ""}).status_code == 422
+
+
+def test_a_long_topic_still_produces_a_fetchable_poster(client, generated, monkeypatch):
+    """A topic over 100 characters used to 404 after the model had already run."""
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).rectangle([100, 100, 900, 900], fill="black")
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+
+    monkeypatch.setattr(main, "Groq", lambda api_key: None)
+    monkeypatch.setattr(main, "create_enhanced_educational_prompt", lambda **kwargs: "prompt")
+
+    async def fake_flux(prompt, hf_token):
+        return buf.getvalue()
+
+    monkeypatch.setattr(main, "generate_with_flux_schnell_free", fake_flux)
+
+    topic = (
+        "How photosynthesis converts sunlight into chemical energy inside "
+        "the chloroplasts of a green plant leaf"
+    )
+    assert len(topic) > 100, "a topic of 100 characters or less fits the id budget anyway"
+
+    response = client.post("/generate-poster", json={"topic": topic})
+    assert response.status_code == 200, response.text
+
+    image_id = response.json()["image_id"]
+    assert client.get(f"/poster/{image_id}/preview").status_code == 200
+    assert client.get(f"/poster/{image_id}").status_code == 200
 
 
 def test_test_esp32_lists_the_posters_on_disk(client, generated):

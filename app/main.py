@@ -42,8 +42,11 @@ pending_image_id: str | None = None
 
 
 def _safe_id(text: str) -> str:
+    # The suffix generate_poster appends runs to 41 characters and _IMAGE_ID
+    # rejects anything over 128, so a long topic is cut here. Without the cut
+    # the poster 404s after the model has already drawn and charged for it.
     text = re.sub(r"[^a-z0-9]+", "_", text.strip().lower())
-    return text.strip("_") or "poster"
+    return text.strip("_")[:80].rstrip("_") or "poster"
 
 
 _IMAGE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
