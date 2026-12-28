@@ -1,4 +1,3 @@
-// app/static/js/script.js
 
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -7,7 +6,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const modelSelect = document.getElementById('model');
     const generateBtn = document.getElementById('generate-btn');
    
-    // Model descriptions for better UX
     const modelDescriptions = {
         'flux': {
             text: 'FLUX.1-schnell via HuggingFace - Fast generation with excellent quality. Completely free!',
@@ -31,7 +29,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     };
    
-    // Update model description when selection changes
     function updateModelDescription() {
         const selectedModel = modelSelect.value;
         const description = modelDescriptions[selectedModel];
@@ -49,11 +46,9 @@ document.addEventListener('DOMContentLoaded', function() {
         `;
     }
    
-    // Initialize model description
     updateModelDescription();
     modelSelect.addEventListener('change', updateModelDescription);
    
-    // Generate button functionality
     generateBtn.addEventListener('click', async function() {
         const topic = topicInput.value.trim();
         const ageGroup = ageGroupSelect.value;
@@ -69,7 +64,6 @@ document.addEventListener('DOMContentLoaded', function() {
         const placeholder = document.querySelector('.placeholder-text');
         const image = document.getElementById('generated-image');
        
-        // Show loading state
         generateBtn.disabled = true;
         generateBtn.innerHTML = '<div class="loading-spinner"></div> Generating...';
        
@@ -89,7 +83,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
 
         try {
-            // Step 1: Generate poster
             console.log('Starting poster generation...', { topic, ageGroup, model });
            
             const response = await fetch('/generate-poster', {
@@ -114,7 +107,6 @@ document.addEventListener('DOMContentLoaded', function() {
             const data = await response.json();
             console.log('Generation successful:', data);
            
-            // Update info panel
             const infoElements = {
                 'info-subject': topic,
                 'info-date': new Date().toLocaleDateString(),
@@ -130,7 +122,6 @@ document.addEventListener('DOMContentLoaded', function() {
             });
 
 
-            // Step 2: Display preview image
             const imageUrl = `/poster/${data.image_id}/preview`;
            
             if (image) {
@@ -151,7 +142,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 image.alt = `Educational poster: ${topic} (Age: ${ageGroup})`;
             }
            
-            // Add download link for ESP32
             updateDownloadInfo(data.image_id);
            
         } catch (error) {
@@ -178,7 +168,6 @@ document.addEventListener('DOMContentLoaded', function() {
         const downloadUrl = `/poster/${imageId}`;
         const previewUrl = `/poster/${imageId}/preview`;
        
-        // Add or update download section
         let downloadSection = document.querySelector('.download-section');
         if (!downloadSection) {
             downloadSection = document.createElement('div');

@@ -1,18 +1,105 @@
-# app/utils.py
+"""NeuPoster FastAPI application.
+
+Run from this directory: `uvicorn main:app`. `config` is imported as a
+top-level module, so the working directory has to be `app/`.
+"""
 import requests
 import replicate
 import openai
 from groq import Groq
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 import logging
 import io
+import json
 import numpy as np
 import base64
 from PIL import Image, ImageEnhance, ImageOps
 import asyncio
+import re
+import time
+import uuid
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+import config
 
 
 logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
+GENERATED_DIR = BASE_DIR / "generated"
+GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="NeuPoster")
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+pending_image_id: str | None = None
+
+
+def _safe_id(text: str) -> str:
+    # The suffix generate_poster appends runs to 41 characters and _IMAGE_ID
+    # rejects anything over 128, so a long topic is cut here. Without the cut
+    # the poster 404s after the model has already drawn and charged for it.
+    text = re.sub(r"[^a-z0-9]+", "_", text.strip().lower())
+    return text.strip("_")[:80].rstrip("_") or "poster"
+
+
+_IMAGE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+
+
+def _image_paths(image_id: str) -> dict:
+    # image_id reaches here straight from a URL path or a request body, so it is
+    # checked before it becomes a filename. Routing rejects an encoded forward
+    # slash, but %5C survives it and separates directories on Windows, which
+    # would otherwise let a request walk out of GENERATED_DIR.
+    if not _IMAGE_ID.match(image_id) or image_id in {".", ".."}:
+        raise HTTPException(status_code=404, detail="Image not found")
+    return {
+        "png": GENERATED_DIR / f"{image_id}.png",
+        "xbm": GENERATED_DIR / f"{image_id}.xbm",
+        "raw": GENERATED_DIR / f"{image_id}.bin",
+        "meta": GENERATED_DIR / f"{image_id}.json",
+    }
+
+
+def _bytes_to_xbm(data: bytes, name: str = "image") -> str:
+    # XBM packs 1 bit per pixel LSB-first within each byte, which is the order
+    # convert_to_oled_bitmap_enhanced already emits, so the bytes pass straight
+    # through. U8g2's drawXBM on the ESP32 expects the same order.
+    hex_bytes = [f"0x{b:02x}" for b in data]
+    rows = [", ".join(hex_bytes[i:i + 12]) for i in range(0, len(hex_bytes), 12)]
+    safe_name = re.sub(r"[^a-zA-Z0-9_]", "_", name) or "image"
+    body = ",\n  ".join(rows)
+    return (
+        f"#define {safe_name}_width {config.OLED_WIDTH}\n"
+        f"#define {safe_name}_height {config.OLED_HEIGHT}\n"
+        f"static unsigned char {safe_name}_bits[] = {{\n  {body}\n}};\n"
+    )
+
+
+class GeneratePosterRequest(BaseModel):
+    topic: str = Field(min_length=1)
+    age_group: str = Field(default="7-12")
+    model: str = Field(default=config.DEFAULT_MODEL)
+    complexity: str | None = None
+    style: str = Field(default="infographic")
+
+
+class GeneratePosterResponse(BaseModel):
+    image_id: str
+    generation_time: float
+    cost_estimate: str | None = None
+    model: str
+    age_group: str
+
+
+class ESP32Request(BaseModel):
+    image_id: str = Field(min_length=1)
 
 
 def create_enhanced_educational_prompt(groq_client: Groq, topic: str, age_group: str, style: str = "infographic") -> str:
@@ -108,7 +195,6 @@ def convert_to_oled_bitmap_enhanced(image_data: bytes) -> bytes:
         y_offset = (64 - image.height) // 2
         oled_image.paste(image, (x_offset, y_offset))
        
-        # Enhanced processing for educational content
         enhancer = ImageEnhance.Contrast(oled_image)
         oled_image = enhancer.enhance(2.5)
        
@@ -287,3 +373,151 @@ async def generate_with_openai_dalle3(openai_client: openai.OpenAI, prompt: str)
     except Exception as e:
         logger.error(f"DALL-E 3 generation error: {e}")
         raise HTTPException(status_code=500, detail=f"DALL-E 3 generation failed: {str(e)}")
+
+@app.get("/")
+async def index(request: Request):
+    return templates.TemplateResponse(request, "index.html")
+
+
+@app.post("/generate-poster", response_model=GeneratePosterResponse)
+async def generate_poster(payload: GeneratePosterRequest):
+    start = time.perf_counter()
+
+    topic = payload.topic.strip()
+    if not topic:
+        raise HTTPException(status_code=400, detail="Topic is required")
+    if payload.age_group not in config.SUPPORTED_AGE_GROUPS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported age_group {payload.age_group!r}. Use one of {config.SUPPORTED_AGE_GROUPS}",
+        )
+    if payload.model not in config.SUPPORTED_MODELS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported model {payload.model!r}. Use one of {config.SUPPORTED_MODELS}",
+        )
+
+    groq_client = Groq(api_key=config.GROQ_API_KEY)
+    enhanced_prompt = create_enhanced_educational_prompt(
+        groq_client=groq_client,
+        topic=topic,
+        age_group=payload.age_group,
+        style=payload.style,
+    )
+
+    model = payload.model
+    if model == "flux":
+        image_bytes = await generate_with_flux_schnell_free(enhanced_prompt, config.HUGGINGFACE_API_TOKEN)
+    elif model == "stable-diffusion":
+        image_bytes = await generate_with_stable_diffusion_free(enhanced_prompt, config.HUGGINGFACE_API_TOKEN)
+    elif model == "flux-replicate":
+        if not config.REPLICATE_API_TOKEN:
+            raise HTTPException(status_code=400, detail="REPLICATE_API_TOKEN is not set in .env")
+        image_bytes = await generate_with_flux_schnell_replicate(enhanced_prompt)
+    else:
+        if not config.OPENAI_API_KEY:
+            raise HTTPException(status_code=400, detail="OPENAI_API_KEY is not set in .env")
+        image_bytes = await generate_with_openai_dalle3(openai.OpenAI(api_key=config.OPENAI_API_KEY), enhanced_prompt)
+
+    oled_bytes = convert_to_oled_bitmap_enhanced(image_bytes)
+
+    image_id = f"{_safe_id(topic)}_{payload.age_group}_{model}_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    paths = _image_paths(image_id)
+    paths["png"].write_bytes(image_bytes)
+    paths["raw"].write_bytes(oled_bytes)
+    paths["xbm"].write_text(_bytes_to_xbm(oled_bytes, name=_safe_id(image_id)), encoding="utf-8")
+    paths["meta"].write_text(
+        json.dumps({
+            "image_id": image_id,
+            "topic": topic,
+            "age_group": payload.age_group,
+            "model": model,
+            "created": int(time.time()),
+        }),
+        encoding="utf-8",
+    )
+
+    return GeneratePosterResponse(
+        image_id=image_id,
+        generation_time=time.perf_counter() - start,
+        cost_estimate=config.MODEL_COSTS.get(model),
+        model=model,
+        age_group=payload.age_group,
+    )
+
+
+# A poster id carries a timestamp and a uuid fragment, so a given id names
+# one file forever and the bytes can be cached as far away as possible.
+IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
+@app.get("/poster/{image_id}/preview")
+async def poster_preview(image_id: str):
+    paths = _image_paths(image_id)
+    if not paths["png"].exists():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(paths["png"], media_type="image/png", headers=IMMUTABLE)
+
+
+@app.get("/poster/{image_id}")
+async def poster_xbm(image_id: str):
+    paths = _image_paths(image_id)
+    if not paths["xbm"].exists():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(
+        paths["xbm"],
+        media_type="image/x-xbitmap",
+        filename=f"{image_id}.xbm",
+        headers=IMMUTABLE,
+    )
+
+
+@app.post("/send_to_esp32")
+async def send_to_esp32(payload: ESP32Request):
+    global pending_image_id
+    if not _image_paths(payload.image_id)["raw"].exists():
+        raise HTTPException(status_code=404, detail="Image not found")
+    pending_image_id = payload.image_id
+    return {"status": "queued", "image_id": pending_image_id}
+
+
+@app.get("/check_update")
+async def check_update():
+    return {"update": pending_image_id is not None}
+
+
+@app.get("/latest")
+async def latest():
+    global pending_image_id
+    if not pending_image_id:
+        return JSONResponse(status_code=404, content={"detail": "No pending image"})
+
+    image_id = pending_image_id
+    raw_path = _image_paths(image_id)["raw"]
+    if not raw_path.exists():
+        pending_image_id = None
+        return JSONResponse(status_code=404, content={"detail": "Pending image missing"})
+
+    raw = raw_path.read_bytes()
+    # The integration guide's polling flow delivers each queued poster once, so
+    # the ESP32 does not redraw the same bitmap on every five-second poll.
+    pending_image_id = None
+    return {
+        "filename": image_id,
+        "width": config.OLED_WIDTH,
+        "height": config.OLED_HEIGHT,
+        "data": [f"0x{b:02x}" for b in raw],
+        "size": len(raw),
+        "timestamp": int(time.time()),
+    }
+
+
+@app.get("/api/test-esp32")
+async def test_esp32():
+    poster_ids = sorted(p.stem for p in GENERATED_DIR.glob("*.xbm"))
+    return {
+        "status": "API working",
+        "available_posters": len(poster_ids),
+        "poster_ids": poster_ids,
+        "pending_image": pending_image_id,
+    }

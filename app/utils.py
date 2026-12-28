@@ -1,4 +1,3 @@
-# app/utils.py
 import requests
 import replicate
 import openai
@@ -100,7 +99,6 @@ def convert_to_oled_bitmap_enhanced(image_data: bytes) -> bytes:
         y_offset = (64 - image.height) // 2
         oled_image.paste(image, (x_offset, y_offset))
         
-        # Enhanced processing for educational content
         enhancer = ImageEnhance.Contrast(oled_image)
         oled_image = enhancer.enhance(2.5)
         

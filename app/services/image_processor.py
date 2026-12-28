@@ -11,16 +11,12 @@ def process_image(image_path):
     """Process the uploaded image for OLED display."""
     try:
         with Image.open(image_path) as img:
-            # Convert to grayscale
             img = img.convert('L')
             
-            # Resize to fit OLED display
             img = img.resize((128, 64), Image.Resampling.LANCZOS)
             
-            # Apply dithering and convert to 1-bit
             img = img.convert('1', dither=Image.Dither.FLOYDSTEINBERG)
             
-            # Save processed image
             output_path = os.path.join(OUTPUT_FOLDER, os.path.basename(image_path))
             img.save(output_path)
             
