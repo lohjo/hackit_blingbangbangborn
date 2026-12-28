@@ -29,7 +29,8 @@ no network calls.
 - `app/utils.py` duplicates the helper functions in `app/main.py` on
   purpose. Change one and the other goes stale. Nothing imports
   `utils.py` today.
-- `esp-32 client sketch` reads 1024 bytes over **serial**, not HTTP.
+- `esp32_client/esp32_client.ino` reads 1024 bytes over **serial**, not
+  HTTP.
   `ESP32_INTEGRATION_GUIDE.md` describes a WiFi polling flow that this
   sketch does not implement. Do not assume firmware matches the guide.
 - `_image_paths` turns a URL path segment into a filename. Its id check
