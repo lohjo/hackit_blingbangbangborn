@@ -18,6 +18,7 @@ uploads/
 
 # Agent and editor scratch
 .claude/settings.local.json
+.verify-evidence/
 .vscode/
 .idea/
 
