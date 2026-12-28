@@ -86,7 +86,9 @@ device polling every few seconds does not redraw the same frame. With
 nothing queued both routes are honest about it: `/check_update` returns
 `{"update": false}` and `/latest` returns 404.
 
-A poster is queued when the web UI posts its id:
+A poster is queued by posting its id. Nothing in the web UI does this
+today: the browser page only offers the XBM download and the PNG
+preview, so queueing is a call you make yourself.
 
 ```http
 POST /send_to_esp32
@@ -110,8 +112,9 @@ curl http://localhost:8000/api/test-esp32
 }
 ```
 
-Generate a poster in the browser, click "Send to ESP32", then call
-`/check_update` and `/latest` to see the frame the device would receive.
+Generate a poster in the browser, take its id from the download link,
+then `POST /send_to_esp32` with that id and call `/check_update` and
+`/latest` to see the frame the device would receive.
 
 ## Troubleshooting
 
