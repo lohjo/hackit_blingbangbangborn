@@ -54,8 +54,9 @@ _IMAGE_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 def _image_paths(image_id: str) -> dict:
     # image_id reaches here straight from a URL path or a request body, so it is
-    # checked before it becomes a filename. %2F decodes to a separator after
-    # routing, which would otherwise let a request walk out of GENERATED_DIR.
+    # checked before it becomes a filename. Routing rejects an encoded forward
+    # slash, but %5C survives it and separates directories on Windows, which
+    # would otherwise let a request walk out of GENERATED_DIR.
     if not _IMAGE_ID.match(image_id) or image_id in {".", ".."}:
         raise HTTPException(status_code=404, detail="Image not found")
     return {
@@ -194,7 +195,6 @@ def convert_to_oled_bitmap_enhanced(image_data: bytes) -> bytes:
         y_offset = (64 - image.height) // 2
         oled_image.paste(image, (x_offset, y_offset))
        
-        # Enhanced processing for educational content
         enhancer = ImageEnhance.Contrast(oled_image)
         oled_image = enhancer.enhance(2.5)
        
